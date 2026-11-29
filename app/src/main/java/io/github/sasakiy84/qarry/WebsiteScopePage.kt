@@ -118,7 +118,6 @@ internal fun WebsiteScopePage(
     val articlesState = key(selected?.selectionKey) { rememberLazyListState() }
     fun setPicking(enabled: Boolean) {
         picking = enabled
-        simplified = false
         selecting = true
         selection = null
         tapped = null
@@ -145,10 +144,14 @@ internal fun WebsiteScopePage(
         }
     }
     val preview: @Composable (Modifier) -> Unit = { panel ->
-        key(website, picking && !simplified) {
-            if (picking && !simplified) {
+        key(website, simplified) {
+            if (!simplified) {
                 LiveWebsitePreview(
-                    website.url, selecting && !busy, selected?.feed?.articles.orEmpty(), panel,
+                    url = website.url,
+                    picking = picking && selecting && !busy,
+                    articles = selected?.feed?.articles.orEmpty(),
+                    revealSelection = !picking,
+                    modifier = panel,
                 ) { reportTap(WebsiteTap.Live(it)) }
             } else {
                 WebsitePreview(website.html, selected?.highlightIds.orEmpty(), picking && !busy, panel) {
@@ -171,22 +174,22 @@ internal fun WebsiteScopePage(
                     }
                 }
             }
-            if (picking) {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!simplified) {
-                        TextButton(onClick = { selecting = !selecting }, enabled = !busy) {
-                            Text(if (selecting) "ページを操作" else "項目を選ぶ")
-                        }
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (picking && !simplified) {
+                    TextButton(onClick = { selecting = !selecting }, enabled = !busy) {
+                        Text(if (selecting) "ページを操作" else "項目を選ぶ")
                     }
-                    TextButton(onClick = {
-                        simplified = !simplified
+                }
+                TextButton(onClick = {
+                    simplified = !simplified
+                    if (picking) {
                         selecting = true
                         selection = null
                         pickedOptions = null
                         tapped = null
-                    }, enabled = !busy) {
-                        Text(if (simplified) "元ページを表示" else "簡易プレビュー")
                     }
+                }, enabled = !busy) {
+                    Text(if (simplified) "元ページを表示" else "簡易プレビュー")
                 }
             }
             LazyRow(

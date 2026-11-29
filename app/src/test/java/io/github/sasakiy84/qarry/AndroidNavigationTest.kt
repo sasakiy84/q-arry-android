@@ -1,5 +1,6 @@
 package io.github.sasakiy84.qarry
 
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -214,9 +216,19 @@ class AndroidPreviewLayoutTest {
             val root = activity.window.decorView
             val screen = ComposeScreen(root, width = 720, height = 360)
             val button = screen.text("この範囲を登録")
-            val preview = screen.find { SemanticsProperties.HideFromAccessibility in it.config }
-            assertTrue(preview.boundsInRoot.width > 0f && preview.boundsInRoot.height > 0f)
-            assertTrue(button.boundsInRoot.left >= preview.boundsInRoot.right && button.boundsInRoot.bottom <= 360f)
+            val preview = root.views().filterIsInstance<WebView>().single()
+            assertTrue(button.boundsInRoot.left >= 360f && button.boundsInRoot.bottom <= 360f)
+            assertEquals(address, shadowOf(preview).lastLoadedUrl)
+            assertTrue(preview.settings.javaScriptEnabled)
+            assertTrue(preview.settings.useWideViewPort)
+
+            screen.tap("簡易プレビュー")
+            screen.text("元ページを表示")
+            assertTrue(root.views().filterIsInstance<WebView>().single().settings.blockNetworkLoads)
+
+            screen.tap("元ページを表示")
+            screen.text("簡易プレビュー")
+            assertEquals(address, shadowOf(root.views().filterIsInstance<WebView>().single()).lastLoadedUrl)
             screen.tap("この範囲を登録")
             assertEquals(website.options.first().feed, registered)
         }

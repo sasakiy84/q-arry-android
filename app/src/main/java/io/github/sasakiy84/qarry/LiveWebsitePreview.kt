@@ -25,7 +25,12 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun LiveWebsitePreview(
-    url: String, picking: Boolean, articles: List<FeedArticle>, modifier: Modifier, onTap: (WebsiteElement) -> Unit,
+    url: String,
+    picking: Boolean,
+    articles: List<FeedArticle>,
+    revealSelection: Boolean,
+    modifier: Modifier,
+    onTap: (WebsiteElement) -> Unit,
 ) {
     val context = LocalContext.current
     val pickerScript = remember(context) { context.assets.open("website-scope-picker.js").bufferedReader().use { it.readText() } }
@@ -47,6 +52,8 @@ internal fun LiveWebsitePreview(
                 WebView(viewContext).apply {
                     settings.apply {
                         javaScriptEnabled = true
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
                         domStorageEnabled = true
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         allowFileAccess = false
@@ -97,10 +104,10 @@ internal fun LiveWebsitePreview(
             modifier = Modifier.fillMaxSize(),
             onRelease = { it.destroy() },
             update = { view ->
-                val command = "$loaded:$picking:$targets"
+                val command = "$loaded:$picking:$revealSelection:$targets"
                 if (!loading && loaded > 0 && !failed && view.tag != command) {
                     view.tag = command
-                    view.evaluateJavascript("($pickerScript)($picking,$targets);", null)
+                    view.evaluateJavascript("($pickerScript)($picking,$targets,$revealSelection);", null)
                 }
             },
         )

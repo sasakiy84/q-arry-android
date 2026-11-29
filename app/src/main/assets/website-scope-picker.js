@@ -1,4 +1,4 @@
-(picking, targets) => {
+(picking, targets, revealSelection) => {
   const rows = 'a[href],button,[role=button],tr,article,li,[role=row],[role=listitem]';
   const normalized = value => value.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
   const textOf = element => {
@@ -32,6 +32,7 @@
       node.style.outline = '2px solid #2851c7';
       node.style.outlineOffset = '-2px';
     }
+    if (revealSelection) state.marked[0]?.node.scrollIntoView({ block: 'nearest' });
   }
 
   if (state.listener) window.removeEventListener('click', state.listener, true);
