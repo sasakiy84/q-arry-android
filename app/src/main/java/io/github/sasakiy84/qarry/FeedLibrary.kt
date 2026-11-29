@@ -2,9 +2,10 @@ package io.github.sasakiy84.qarry
 
 import android.app.Application
 import android.content.Context
-import android.os.SystemClock
+import android.net.ConnectivityManager
 import android.util.Log
-import android.util.LruCache
+import androidx.core.content.edit
+import coil.imageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,6 +25,7 @@ import java.io.OutputStream
 
 class QarryApplication : Application() {
     internal val backgroundUpdates by lazy { BackgroundUpdates(this) }
+    internal val cachedThumbnailLoader by lazy { imageLoader.cachedThumbnailsOnly() }
 
     val library: FeedLibrary by lazy {
         FeedLibrary(
@@ -39,7 +41,7 @@ class QarryApplication : Application() {
 }
 
 class FeedLibrary(private val store: FeedStore, private val client: FeedClient, modelDir: File? = null, context: Context? = null) {
-    internal val archive = ArticleArchive(store, client, modelDir)
+    internal val archive = ArticleArchive(store, client, modelDir, context?.getSystemService(ConnectivityManager::class.java))
     internal val quotes = QuoteLearning(QuoteStore(store), context?.assets?.let(::BekkoQuoteEncoder))
     private val notifications = context?.let(::FeedNotifications)
     private val changes = MutableStateFlow(0)
@@ -47,7 +49,10 @@ class FeedLibrary(private val store: FeedStore, private val client: FeedClient, 
     private val activeRefresh = MutableStateFlow(false)
     val refreshing = activeRefresh.asStateFlow()
     private val refreshLock = Mutex()
-    private val metadataLookups = LruCache<String, MetadataLookup>(256)
+    private val previewPreferences = context?.getSharedPreferences("article_previews", Context.MODE_PRIVATE)
+    private val cacheOnly = MutableStateFlow(previewPreferences?.getBoolean("cache_only", false) ?: false)
+    internal val previewCacheOnly = cacheOnly.asStateFlow()
+    private val metadataCache = ArticleMetadataCache(context?.cacheDir?.resolve("article-metadata"))
     private val metadataConnections = Semaphore(3)
 
     suspend fun load(queueId: Long?, unreadOnly: Boolean, limit: Int, unassignedOnly: Boolean = false): LibrarySnapshot =
@@ -64,25 +69,29 @@ class FeedLibrary(private val store: FeedStore, private val client: FeedClient, 
     internal suspend fun ratingHistory(limit: Int): RatingListing =
         runInterruptible(Dispatchers.IO) { store.ratingHistory(limit) }
 
-    private fun cachedMetadataLookup(url: String): MetadataLookup? =
-        metadataLookups.get(url)?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }
+    internal fun setPreviewCacheOnly(enabled: Boolean) {
+        previewPreferences?.edit { putBoolean("cache_only", enabled) }
+        cacheOnly.value = enabled
+    }
 
-    internal fun cachedArticleMetadata(url: String): ArticleMetadata? = cachedMetadataLookup(url)?.metadata
+    internal fun cachedArticleMetadata(url: String): ArticleMetadata? = metadataCache.peek(url)?.metadata
 
-    internal suspend fun articleMetadata(url: String): ArticleMetadata? {
-        cachedMetadataLookup(url)?.let { return it.metadata }
+    internal suspend fun articleMetadata(url: String, fetchIfMissing: Boolean = true): ArticleMetadata? {
+        val cached = runInterruptible(Dispatchers.IO) { metadataCache.read(url) }
+        if (!fetchIfMissing || cacheOnly.value || cached?.isFresh() == true) return cached?.metadata
         return metadataConnections.withPermit {
-            cachedMetadataLookup(url)?.let { return@withPermit it.metadata }
-            val metadata = runInterruptible(Dispatchers.IO) {
-                try {
+            runInterruptible(Dispatchers.IO) {
+                val current = metadataCache.read(url)
+                if (cacheOnly.value || current?.isFresh() == true) return@runInterruptible current?.metadata
+                val metadata = try {
                     client.articleMetadata(url)
                 } catch (_: IOException) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     null
-                }
+                } ?: current?.metadata
+                metadataCache.put(url, MetadataLookup(metadata, System.currentTimeMillis()))
+                metadata
             }
-            metadataLookups.put(url, MetadataLookup(metadata, SystemClock.elapsedRealtime() + METADATA_LOOKUP_TTL))
-            metadata
         }
     }
 
@@ -215,5 +224,3 @@ internal data class FeedImportResult(
 fun Context.feedLibrary(): FeedLibrary = (applicationContext as QarryApplication).library
 
 private const val FEED_LOG = "QarryFeeds"
-private const val METADATA_LOOKUP_TTL = 30 * 60 * 1_000L
-private data class MetadataLookup(val metadata: ArticleMetadata?, val expiresAt: Long)

@@ -138,6 +138,8 @@ internal fun ArticleSearchSettings(archive: ArticleArchive, libraryRevision: Int
         scope.launch {
             try {
                 message = operation()
+            } catch (_: ModelDownloadWifiRequired) {
+                message = "モデルを取得するには Wi-Fi に接続してください。"
             } catch (_: IOException) {
                 message = "モデルを取得または読み込みできませんでした。"
             } catch (_: SQLiteException) {
@@ -158,7 +160,7 @@ internal fun ArticleSearchSettings(archive: ArticleArchive, libraryRevision: Int
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("ベクトル検索")
-                    Text("初回は約157 MiBのモデルをダウンロードします。", style = MaterialTheme.typography.bodySmall)
+                    Text("モデル取得は Wi-Fi のみ（約157 MiB）", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(
                     checked = status.semanticEnabled,
@@ -173,12 +175,12 @@ internal fun ArticleSearchSettings(archive: ArticleArchive, libraryRevision: Int
                 )
             }
         }
+        progress?.let { Text(it, Modifier.announceStatus(), style = MaterialTheme.typography.bodySmall) }
+        message?.let { Text(it, Modifier.announceStatus(), style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(onClick = {
             perform("本文を取得中") { "本文を${archive.fetchPending()}件保存しました。" }
         }, enabled = !working) {
             Text("本文を取得")
         }
-        progress?.let { Text(it, Modifier.announceStatus(), style = MaterialTheme.typography.bodySmall) }
-        message?.let { Text(it, Modifier.announceStatus(), style = MaterialTheme.typography.bodySmall) }
     }
 }

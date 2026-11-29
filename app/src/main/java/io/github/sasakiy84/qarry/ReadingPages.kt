@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.net.URI
 
 internal enum class SettingsTab(val label: String) {
@@ -71,6 +72,8 @@ internal fun SettingsPage(
                 DefaultNotificationSettings(notificationSettings)
                 HorizontalDivider(Modifier.padding(horizontal = 20.dp))
                 BackgroundUpdateOptions()
+                HorizontalDivider(Modifier.padding(horizontal = 20.dp))
+                ArticlePreviewOptions()
                 HorizontalDivider(Modifier.padding(horizontal = 20.dp))
                 FeedTransferSettings(transfer)
                 HorizontalDivider(Modifier.padding(horizontal = 20.dp))
@@ -131,26 +134,33 @@ private fun BackgroundUpdateOptions() {
             "バックグラウンド通信", Modifier.padding(horizontal = 20.dp).semantics { heading() },
             style = MaterialTheme.typography.titleMedium,
         )
-        BackgroundUpdateSwitch(
+        SettingsSwitch(
             "フィードはアプリを開いたときだけ更新", settings.feedOnOpenOnly,
             detail = if (settings.feedOnOpenOnly) "自動更新の間隔は最低30分" else "現在は約12時間ごとに自動更新",
         ) { checked ->
             update(settings.copy(feedOnOpenOnly = checked))
         }
-        BackgroundUpdateSwitch("フィードの自動更新は Wi-Fi のみ", settings.feedWifiOnly) { checked ->
+        SettingsSwitch("フィードの自動更新は Wi-Fi のみ", settings.feedWifiOnly) { checked ->
             update(settings.copy(feedWifiOnly = checked))
         }
-        BackgroundUpdateSwitch("自動全文取得は非従量制回線のみ", settings.archiveUnmeteredOnly) { checked ->
+        SettingsSwitch("自動全文取得は非従量制回線のみ", settings.archiveUnmeteredOnly) { checked ->
             update(settings.copy(archiveUnmeteredOnly = checked))
         }
-        BackgroundUpdateSwitch("自動全文取得は充電中のみ", settings.archiveChargingOnly) { checked ->
+        SettingsSwitch("自動全文取得は充電中のみ", settings.archiveChargingOnly) { checked ->
             update(settings.copy(archiveChargingOnly = checked))
         }
     }
 }
 
 @Composable
-private fun BackgroundUpdateSwitch(label: String, checked: Boolean, detail: String? = null, onCheckedChange: (Boolean) -> Unit) {
+private fun ArticlePreviewOptions() {
+    val library = LocalContext.current.feedLibrary()
+    val cacheOnly by library.previewCacheOnly.collectAsStateWithLifecycle()
+    SettingsSwitch("記事画像とOGPはキャッシュのみ", cacheOnly, onCheckedChange = library::setPreviewCacheOnly)
+}
+
+@Composable
+private fun SettingsSwitch(label: String, checked: Boolean, detail: String? = null, onCheckedChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(label) },
         supportingContent = if (detail != null) { { Text(detail) } } else null,

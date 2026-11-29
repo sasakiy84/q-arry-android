@@ -4,6 +4,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.JsonReader
 import java.io.File
 import java.io.IOException
@@ -13,7 +16,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import kotlin.math.sqrt
 
-internal class BekkoEmbedding(private val directory: File) {
+internal class BekkoEmbedding(private val directory: File, private val connectivity: ConnectivityManager?) {
     private var session: OrtSession? = null
     private var tokenizer: BekkoTokenizer? = null
 
@@ -71,33 +74,37 @@ internal class BekkoEmbedding(private val directory: File) {
     private fun download(asset: ModelAsset) {
         val destination = File(directory, asset.name)
         if (destination.isFile && destination.length() == asset.bytes) return
+        val network = connectivity.requireModelDownloadWifi()
         val temporary = File.createTempFile("download-", ".tmp", directory)
-        val connection = URI("$MODEL_URL/${asset.path}").toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 20_000
         try {
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("Model download failed")
-            val digest = MessageDigest.getInstance("SHA-256")
-            var length = 0L
-            connection.inputStream.use { input ->
-                temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        val bytes = input.read(buffer)
-                        if (bytes < 0) break
-                        length += bytes
-                        if (length > asset.bytes) throw IOException("Unexpected model size")
-                        digest.update(buffer, 0, bytes)
-                        output.write(buffer, 0, bytes)
+            val connection = network.openConnection(URI("$MODEL_URL/${asset.path}").toURL()) as HttpURLConnection
+            try {
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 20_000
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("Model download failed")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                connection.inputStream.use { input ->
+                    temporary.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            val bytes = input.read(buffer)
+                            if (bytes < 0) break
+                            length += bytes
+                            if (length > asset.bytes) throw IOException("Unexpected model size")
+                            digest.update(buffer, 0, bytes)
+                            output.write(buffer, 0, bytes)
+                        }
                     }
                 }
+                if (length != asset.bytes || HexFormat.of().formatHex(digest.digest()) != asset.sha256 ||
+                    !temporary.renameTo(destination)
+                ) throw IOException("Model could not be verified or stored")
+            } finally {
+                connection.disconnect()
             }
-            if (length != asset.bytes || HexFormat.of().formatHex(digest.digest()) != asset.sha256 ||
-                !temporary.renameTo(destination)
-            ) throw IOException("Model could not be verified or stored")
         } finally {
-            connection.disconnect()
             temporary.delete()
         }
     }
@@ -111,6 +118,19 @@ internal class BekkoEmbedding(private val directory: File) {
             ModelAsset("tokenizer.json", "tokenizer.json", 34363442, "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392"),
         )
     }
+}
+
+internal class ModelDownloadWifiRequired : IOException()
+
+internal fun ConnectivityManager?.requireModelDownloadWifi(): Network {
+    val network = this?.activeNetwork ?: throw ModelDownloadWifiRequired()
+    val capabilities = getNetworkCapabilities(network) ?: throw ModelDownloadWifiRequired()
+    if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    ) throw ModelDownloadWifiRequired()
+    return network
 }
 
 internal class BekkoTokenizer private constructor(

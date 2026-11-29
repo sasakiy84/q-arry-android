@@ -18,6 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -83,6 +84,30 @@ class BackgroundUpdatesTest {
         assertNotNull(reopened.claimOpenRefresh(now + gap))
     }
 
+    @Test
+    fun modelDownloadRequiresWifiBeforeOpeningAConnection() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        val network = checkNotNull(manager.activeNetwork)
+        val connectivity = shadowOf(manager)
+        val directory = Files.createTempDirectory("model-wifi-test").toFile()
+        try {
+            connectivity.setNetworkCapabilities(network, internet(NetworkCapabilities.TRANSPORT_CELLULAR, unmetered = true))
+            assertThrows(ModelDownloadWifiRequired::class.java) { BekkoEmbedding(directory, manager).prepare() }
+            assertTrue(directory.list().orEmpty().isEmpty())
+
+            connectivity.setNetworkCapabilities(network, internet(NetworkCapabilities.TRANSPORT_WIFI))
+            assertEquals(network, manager.requireModelDownloadWifi())
+
+            val vpn = internet(NetworkCapabilities.TRANSPORT_WIFI)
+            shadowOf(vpn).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            connectivity.setNetworkCapabilities(network, vpn)
+            assertThrows(ModelDownloadWifiRequired::class.java) { manager.requireModelDownloadWifi() }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun internet(transport: Int, unmetered: Boolean = false): NetworkCapabilities {
         val capabilities = ShadowNetworkCapabilities.newInstance()
         val shadow = shadowOf(capabilities)
@@ -125,6 +150,7 @@ class BackgroundUpdateSettingsNavigationTest {
             val wifiLabel = "フィードの自動更新は Wi-Fi のみ"
             val archiveLabel = "自動全文取得は非従量制回線のみ"
             val chargingLabel = "自動全文取得は充電中のみ"
+            val cacheLabel = "記事画像とOGPはキャッシュのみ"
             fun state(label: String) = screen.find(label) {
                 label in it.text() && SemanticsProperties.ToggleableState in it.config
             }.config[SemanticsProperties.ToggleableState]
@@ -134,6 +160,11 @@ class BackgroundUpdateSettingsNavigationTest {
             assertEquals(ToggleableState.Off, state(wifiLabel))
             assertEquals(ToggleableState.On, state(archiveLabel))
             assertEquals(ToggleableState.On, state(chargingLabel))
+            assertEquals(ToggleableState.Off, state(cacheLabel))
+
+            screen.tap(cacheLabel)
+            assertEquals(ToggleableState.On, state(cacheLabel))
+            assertTrue(app.library.previewCacheOnly.value)
 
             screen.tap(wifiLabel)
             assertTrue(request(FEED_REFRESH_JOB).hasTransport(wifiTransport))

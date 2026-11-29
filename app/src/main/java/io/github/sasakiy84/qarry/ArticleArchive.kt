@@ -1,5 +1,6 @@
 package io.github.sasakiy84.qarry
 
+import android.net.ConnectivityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,8 +11,10 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 
-internal class ArticleArchive(private val store: FeedStore, private val client: FeedClient, modelDir: File?) {
-    private val embedding = modelDir?.let(::BekkoEmbedding)
+internal class ArticleArchive(
+    private val store: FeedStore, private val client: FeedClient, modelDir: File?, connectivity: ConnectivityManager? = null,
+) {
+    private val embedding = modelDir?.let { BekkoEmbedding(it, connectivity) }
     private val downloads = Mutex()
     private val semanticLock = Mutex()
     private val changes = MutableStateFlow(0)
