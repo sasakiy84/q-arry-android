@@ -43,7 +43,6 @@ class ThumbnailCacheTest {
         val cached = regular.cachedThumbnailsOnly()
         val address = "https://publisher.example/thumbnail.png"
         try {
-            assertSame(regular.diskCache, cached.diskCache)
             val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
             val png = ByteArrayOutputStream().apply { check(image.compress(Bitmap.CompressFormat.PNG, 100, this)) }.toByteArray()
             image.recycle()

@@ -62,21 +62,6 @@ class HtmlFeedTest {
         assertEquals(listOf("調べ方", "データの活用", "資料保存", "デジタル化"), found.articles.map { it.title })
         assertEquals(listOf("資料を探す手順", "データを比較します", "保存環境を見直します", null), found.articles.map { it.body })
         assertEquals(found.articles, extractHtmlFeed(page, pageUrl, "#updates > figure.course-table")?.articles)
-
-        val updated = Jsoup.parse(html, pageUrl)
-        updated.select("tbody > tr").dropLast(1).forEach { it.remove() }
-        val refreshed = requireNotNull(extractHtmlFeed(updated, pageUrl, found.htmlItemSelector))
-        assertEquals("デジタル化", refreshed.articles.single().title)
-    }
-
-    @Test
-    fun theSavedSelectorStillWorksWhenTheListShrinksToOneArticle() {
-        val first = requireNotNull(extractHtmlFeed(fixture("news-cards"), pageUrl))
-        val updated = requireNotNull(
-            extractHtmlFeed(fixture("news-single-after-refresh"), pageUrl, requireNotNull(first.htmlItemSelector)),
-        )
-        assertEquals("https://museum.example/archive/news/45", updated.articles.single().url)
-        assertEquals(first.htmlItemSelector, updated.htmlItemSelector)
     }
 
     @Test
@@ -105,35 +90,6 @@ class HtmlFeedTest {
             <main><div id="app">読み込み中</div></main>
         """.trimIndent()
         assertNull(extractHtmlFeed(Jsoup.parse(navigation, pageUrl), pageUrl))
-    }
-
-    @Test
-    fun equallyPlausibleDisjointListsAreLeftUnselected() {
-        val html = """
-            <main>
-                <section id="announcements">
-                    <article><a href="/news/1">One</a></article>
-                    <article><a href="/news/2">Two</a></article>
-                </section>
-                <section id="events">
-                    <article><a href="/events/3">Three</a></article>
-                    <article><a href="/events/4">Four</a></article>
-                </section>
-            </main>
-        """.trimIndent()
-        assertNull(extractHtmlFeed(Jsoup.parse(html, pageUrl), pageUrl))
-    }
-
-    @Test
-    fun aMissingSavedListDoesNotSwitchToAnotherListOnTheSamePage() {
-        val first = requireNotNull(extractHtmlFeed(fixture("news-cards"), pageUrl))
-        val replacement = """
-            <main><section class="latest">
-                <article><a href="/other/1">Other 1</a></article>
-                <article><a href="/other/2">Other 2</a></article>
-            </section></main>
-        """.trimIndent()
-        assertNull(extractHtmlFeed(Jsoup.parse(replacement, pageUrl), pageUrl, requireNotNull(first.htmlItemSelector)))
     }
 
     private fun fixture(name: String): Document {

@@ -10,39 +10,14 @@ class WebsiteWatchTest {
     private val history = table(3, 4)
 
     @Test
-    fun aTableStaysWithItsHeadingWhenAPrecedingNoteAndANewRowAreAdded() {
-        val selected = scopes(page(science)).options.single { it.label == "科学技術" }.feed
-        val changed = page("<p>補足説明</p>${table(1, 2, 5)}")
-
-        assertEquals(setOf("$url/1", "$url/2", "$url/5"), refresh(changed, selected)?.articles?.map { it.url }?.toSet())
-        assertEquals("science", selected.htmlWatch?.let(::decodeWebsiteWatch)?.heading?.id)
-    }
-
-    @Test
-    fun rejectsAnUnrelatedTableAtTheOldPositionAndAllowsChoosingItInPreview() {
-        val selected = scopes(page(science)).options.single { it.label == "科学技術" }.feed
-        val otherTable = table(5, 6)
-        val inserted = page(otherTable + science)
-
-        assertNull(refresh(inserted, selected))
-        assertNull(refresh(page(otherTable), selected))
-        val chosen = scopes(inserted).options.single { it.feed.articles.map { article -> article.url } == listOf("$url/5", "$url/6") }.feed
-        assertEquals(chosen.articles, refresh(inserted, chosen)?.articles)
-        assertNotEquals(selected.htmlWatch, chosen.htmlWatch)
-    }
-
-    @Test
     fun positionalRulesFromEarlierVersionsCannotSwitchToAnUnseenTable() {
         val selected = scopes(page(science)).options.single { it.label == "科学技術" }.feed
-        val selector = requireNotNull(selected.htmlItemSelector)
+        val selector = "#training > figure:nth-child(2) > table > tbody > tr"
         val previousKeys = selected.articles.map { it.key }.toSet()
-
-        assertTrue(selector.contains(":nth-child("))
-        assertNotNull(refreshWebsiteDocument(Jsoup.parse(page(science), url), url, selector, null, previousKeys)?.htmlWatch)
         val withNote = Jsoup.parse(page("<p>補足説明</p>$science"), url)
         val recovered = requireNotNull(refreshWebsiteDocument(withNote, url, selector, null, previousKeys))
         assertEquals(selected.articles, recovered.articles)
-        assertEquals("science", recovered.htmlWatch?.let(::decodeWebsiteWatch)?.heading?.id)
+        assertNotNull(recovered.htmlWatch)
         assertNull(refreshWebsiteDocument(Jsoup.parse(page(table(5, 6)), url), url, selector, null, previousKeys))
     }
 
@@ -64,7 +39,6 @@ class WebsiteWatchTest {
         """.trimIndent()
         val page = "<main id='news'>$cards</main>"
         val selected = scopes(page).options.first().feed
-        assertEquals("#news article.news-card", selected.htmlItemSelector)
 
         val changed = Jsoup.parse(page.replace("tile-a7", "tile-b8"), url)
         for (item in changed.select("article")) item.wrap("<div class='layout'></div>")

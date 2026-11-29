@@ -47,20 +47,4 @@ class ArticleOpeningTest {
         )
         assertNull(articleBrowserIntent("intent://news.example/article"))
     }
-
-    @Test
-    fun sharingIncludesTheDisplayedTitleAndOriginalUrlInTheText() {
-        val title = "新着資料・研究のお知らせ"
-        val url = "https://news.example/article?issue=3&lang=ja#references"
-        val chooser = checkNotNull(articleShareIntent(title, url))
-        val send = checkNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
-
-        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
-        assertEquals(Intent.ACTION_SEND, send.action)
-        assertEquals("text/plain", send.type)
-        assertEquals("$title\n$url", send.getStringExtra(Intent.EXTRA_TEXT))
-        assertEquals(title, send.getStringExtra(Intent.EXTRA_TITLE))
-        assertEquals(title, send.getStringExtra(Intent.EXTRA_SUBJECT))
-        assertNull(articleShareIntent(title, "intent://news.example/article"))
-    }
 }

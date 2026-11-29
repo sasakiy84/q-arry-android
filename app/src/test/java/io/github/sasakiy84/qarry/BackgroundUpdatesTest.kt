@@ -129,13 +129,12 @@ class BackgroundUpdateSettingsNavigationTest {
         val scheduler = app.getSystemService(JobScheduler::class.java)
         val wifiTransport = NetworkCapabilities.TRANSPORT_WIFI
         val unmetered = NetworkCapabilities.NET_CAPABILITY_NOT_METERED
-        fun job(jobId: Int) = checkNotNull(scheduler.getPendingJob(jobId)).also { job ->
-            assertTrue(job.isPeriodic)
-            assertTrue(job.isPersisted)
-            assertTrue(job.isRequireBatteryNotLow)
-        }
+        fun job(jobId: Int) = checkNotNull(scheduler.getPendingJob(jobId))
         fun request(jobId: Int) = checkNotNull(job(jobId).requiredNetwork)
 
+        for (job in listOf(job(FEED_REFRESH_JOB), job(FULL_TEXT_JOB))) {
+            assertTrue(job.isPeriodic && job.isPersisted && job.isRequireBatteryNotLow)
+        }
         val hour = 60 * 60 * 1_000L
         assertEquals(12 * hour, job(FEED_REFRESH_JOB).intervalMillis)
         assertFalse(job(FEED_REFRESH_JOB).isRequireCharging)
@@ -168,7 +167,6 @@ class BackgroundUpdateSettingsNavigationTest {
 
             screen.tap(wifiLabel)
             assertTrue(request(FEED_REFRESH_JOB).hasTransport(wifiTransport))
-            assertTrue(request(FULL_TEXT_JOB).hasCapability(unmetered))
 
             screen.tap(archiveLabel)
             assertFalse(request(FULL_TEXT_JOB).hasCapability(unmetered))

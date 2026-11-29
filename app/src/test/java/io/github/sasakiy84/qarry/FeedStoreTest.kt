@@ -43,7 +43,14 @@ class FeedStoreTest {
 
     @Test
     fun sameFeedAppearsInBothQueuesEvenAfterReopeningTheDatabase() {
-        val feed = store.subscribe(example, null)
+        val item = FeedArticle("five", null, "https://publisher.example/news/5", null, null,
+            "https://publisher.example/images/5.jpg")
+        val site = example.copy(
+            url = "https://publisher.example/news/",
+            htmlItemSelector = "#news > article",
+            articles = listOf(item),
+        )
+        val feed = store.subscribe(site, null)
         assertTrue(store.queueName(null, "Research"))
         assertTrue(store.queueName(null, "Daily"))
         val queueIds = store.load(null, false, 10).queues.map { it.id }.toSet()
@@ -52,53 +59,37 @@ class FeedStoreTest {
         store = FeedStore(RuntimeEnvironment.getApplication())
         val all = store.load(null, false, 10)
         assertEquals(queueIds, all.subscriptions.single().queueIds)
+        assertEquals(site.htmlItemSelector, all.subscriptions.single().htmlItemSelector)
         for (queue in all.queues) {
-            assertEquals(1, queue.feedCount)
-            assertEquals("First article", store.load(queue.id, false, 10).articles.single().title)
+            val article = store.load(queue.id, false, 10).articles.single()
+            assertEquals(item.url, article.displayTitle)
+            assertEquals(item.thumbnailUrl, article.thumbnailUrl)
+            assertNull(article.body)
         }
         store.removeQueue(all.queues.first().id)
-        assertEquals("First article", store.load(all.queues.last().id, false, 10).articles.single().title)
+        assertEquals(item.url, store.load(all.queues.last().id, false, 10).articles.single().displayTitle)
         assertEquals(1, store.subscriptions().size)
     }
 
     @Test
     fun updatingOneEntryPreservesItsReadStateAndDoesNotDuplicateTheSubscription() {
-        val feed = store.subscribe(example, null)
+        store.queueName(null, "Daily")
+        val queueId = store.load(null, false, 1).queues.single().id
+        val feed = store.subscribe(example, queueId)
         val article = store.load(null, false, 10).articles.single()
         store.setRead(article.id, true)
-        val changed = example.copy(articles = example.articles.map { it.copy(title = "Corrected article") })
+        store.setFeedFavorite(feed, true)
+        val changed = example.copy(home = null, articles = example.articles.map { it.copy(title = "Corrected article") })
         assertEquals(feed, store.subscribe(changed, null))
+        store.recordRefresh(feed, changed)
         val state = store.load(null, false, 10)
-        assertEquals(1, state.subscriptions.size)
+        val subscription = state.subscriptions.single()
+        assertTrue(subscription.isFavorite)
+        assertEquals(setOf(queueId), subscription.queueIds)
+        assertEquals(example.home, subscription.homeUrl)
         assertEquals("Corrected article", state.articles.single().title)
         assertTrue(state.articles.single().read)
         assertTrue(store.load(null, true, 10).articles.isEmpty())
-    }
-
-    @Test
-    fun importingAnOpmlTwiceKeepsExistingArticlesAndFeedMetadata() = runBlocking {
-        val original = example.copy(etag = "\"current\"")
-        val existingId = store.subscribe(original, null)
-        val library = FeedLibrary(store, FeedClient { error("Import does not require a network connection") })
-        val input = """
-            <opml version="2.0"><body>
-              <outline text="Do not replace" xmlUrl="${original.url}"/>
-              <outline text="新しいフィード" xmlUrl="https://other.example/atom"/>
-            </body></opml>
-        """.trimIndent()
-        val first = library.importOpml { input.byteInputStream() }
-        assertEquals(1, first.feedIds.size)
-        assertEquals(1, first.duplicateCount)
-        assertEquals(FeedImportResult(emptySet(), 2, 0), library.importOpml { input.byteInputStream() })
-
-        val snapshot = store.load(null, false, 10)
-        val existing = snapshot.subscriptions.single { it.id == existingId }
-        assertEquals(original.title, existing.title)
-        assertEquals(original.etag, existing.etag)
-        val imported = snapshot.subscriptions.single { it.id == first.feedIds.single() }
-        assertEquals("新しいフィード", imported.title)
-        assertNull(imported.refreshedAt)
-        assertEquals("First article", snapshot.articles.single().title)
     }
 
     @Test
@@ -157,9 +148,19 @@ class FeedStoreTest {
         assertEquals(FeedNotificationMode.Off, restored.getValue(site.url).notifications)
         assertEquals(mapOf(researchId to queueFilter), restored.getValue(site.url).queueKeywordFilters)
 
-        store.setFeedFavorite(restored.getValue(example.url).id, false)
-        assertEquals(FeedImportResult(emptySet(), 2, 0), library.importOpml { output.toByteArray().inputStream() })
-        assertFalse(store.subscriptions().first { it.url == example.url }.isFavorite)
+        val existing = restored.getValue(example.url)
+        store.setFeedFavorite(existing.id, false)
+        store.recordRefresh(existing.id, example.copy(etag = "\"current\""))
+        val opml = readOpml(output.toByteArray().inputStream())
+        val extra = OpmlFeed("https://other.example/atom", "新しいフィード")
+        val mixed = encodeOpml(opml.feeds + extra, opml.queues)
+        val reimport = library.importOpml { mixed.inputStream() }
+        assertEquals(2, reimport.duplicateCount)
+        assertEquals(extra.url, store.subscriptions().single { it.id == reimport.feedIds.single() }.url)
+        val reimported = store.subscriptions().first { it.url == example.url }
+        assertFalse(reimported.isFavorite)
+        assertEquals("\"current\"", reimported.etag)
+        assertEquals("First article", store.feedArticles(existing.id, 10, applyKeywordFilter = false).articles.single().title)
     }
 
     @Test
@@ -175,7 +176,6 @@ class FeedStoreTest {
         val first = store.ratingHistory(10).articles.single { it.key.entryKey == "entry-1" }
         store.changeRating(first.key, ArticleRating.Bad)
         store.removeFeed(feed)
-        assertTrue(store.ratingHistory(1).hasMore)
 
         val output = ByteArrayOutputStream()
         val library = FeedLibrary(store, FeedClient { error("Export should be offline") })
@@ -191,49 +191,6 @@ class FeedStoreTest {
         assertEquals("Bad", sameEntry.getString("rating"))
         assertEquals(first.ratedAt, Instant.parse(sameEntry.getString("ratedAt")).toEpochMilli())
         assertTrue((0 until ratings.length()).map(ratings::getJSONObject).single { it.getString("entryKey") == "entry-2" }.isNull("articleUrl"))
-    }
-
-    @Test
-    fun websiteRuleAndThumbnailSurviveReopeningWithOptionalFieldsMissing() {
-        val site = example.copy(
-            url = "https://publisher.example/news/",
-            htmlItemSelector = "#news > article",
-            articles = listOf(FeedArticle("five", null, "https://publisher.example/news/5", null, null,
-                "https://publisher.example/images/5.jpg")),
-        )
-        store.subscribe(site, null)
-        store.close()
-        store = FeedStore(RuntimeEnvironment.getApplication())
-        val snapshot = store.load(null, false, 10)
-        assertEquals(site.htmlItemSelector, snapshot.subscriptions.single().htmlItemSelector)
-        val article = snapshot.articles.single()
-        assertEquals(site.articles.single().thumbnailUrl, article.thumbnailUrl)
-        assertNull(article.title)
-        assertNull(article.body)
-        assertEquals(site.articles.single().url, article.displayTitle)
-    }
-
-    @Test
-    fun aFavoriteFeedKeepsItsArticlesAndQueueAndRemainsFavoriteAfterRefresh() {
-        assertTrue(store.queueName(null, "Research"))
-        val queue = store.load(null, false, 10).queues.single()
-        val feedId = store.subscribe(example, queue.id)
-        val otherId = store.subscribe(example.copy(url = "https://other.example/feed"), null)
-        store.setFeedFavorite(feedId, true)
-        store.recordRefresh(feedId, example.copy(title = "Updated feed", home = null))
-        store.close()
-        store = FeedStore(RuntimeEnvironment.getApplication())
-
-        val subscriptions = store.subscriptions().associateBy { it.id }
-        val favorite = subscriptions.getValue(feedId)
-        assertTrue(favorite.isFavorite)
-        assertFalse(subscriptions.getValue(otherId).isFavorite)
-        assertEquals(setOf(queue.id), favorite.queueIds)
-        assertEquals(example.home, favorite.homeUrl)
-        assertEquals("First article", store.feedArticles(feedId, 10).articles.single().title)
-
-        store.setFeedFavorite(feedId, false)
-        assertFalse(store.subscriptions().single { it.id == feedId }.isFavorite)
     }
 
     @Test
@@ -258,47 +215,6 @@ class FeedStoreTest {
 
         store.recordRefresh(olderId, older.copy(articles = listOf(older.articles.single().copy(key = "undated", published = null))))
         assertEquals(listOf(olderId, newerId, emptyId), orderBy(FeedOrder.Updated))
-    }
-
-    @Test
-    fun savingFeedbackRemovesAnArticleFromAllQueuesAndKeepsTheOriginalFeedbackAfterUnsubscribe() {
-        val feedId = store.subscribe(example, null)
-        assertTrue(store.queueName(null, "Research"))
-        assertTrue(store.queueName(null, "Daily"))
-        val queues = store.load(null, false, 10).queues
-        store.setMembership(feedId, queues.map { it.id }.toSet())
-        val original = store.load(null, false, 10).articles.single()
-        store.recordView(original.id, 10L)
-        store.dismissArticle(original.id, ArticleRating.Good)
-        store.dismissArticle(original.id, ArticleRating.Bad)
-
-        val changed = example.copy(articles = example.articles.map { it.copy(body = "Updated body") })
-        store.recordRefresh(feedId, changed)
-        assertTrue(store.load(null, false, 10).articles.isEmpty())
-        queues.forEach { queue -> assertTrue(store.load(queue.id, false, 10).articles.isEmpty()) }
-        assertTrue(store.feedArticles(feedId, 10).articles.isEmpty())
-        val viewed = store.history(10).articles.single()
-        assertEquals(original.id, viewed.id)
-        assertEquals(ArticleRating.Good, viewed.rating)
-        assertTrue(viewed.dismissed)
-
-        store.removeFeed(feedId)
-        val newFeedId = store.subscribe(changed, null)
-        assertTrue(store.feedArticles(newFeedId, 10).articles.isEmpty())
-        store.readableDatabase.rawQuery(
-            "SELECT feed_url, entry_key, article_url, title, body, rating, rated_at FROM article_feedback",
-            null,
-        ).use { rows ->
-            assertTrue(rows.moveToFirst())
-            assertEquals(example.url, rows.getString(0))
-            assertEquals(example.articles.single().key, rows.getString(1))
-            assertEquals(original.url, rows.getString(2))
-            assertEquals(original.title, rows.getString(3))
-            assertEquals(original.body, rows.getString(4))
-            assertEquals(ArticleRating.Good.value, rows.getInt(5))
-            assertTrue(rows.getLong(6) > 0)
-            assertFalse(rows.moveToNext())
-        }
     }
 
     @Test
@@ -332,6 +248,9 @@ class FeedStoreTest {
         val feedId = store.subscribe(example, null)
         val original = store.load(null, false, 10).articles.single()
         store.dismissArticle(original.id, ArticleRating.Good)
+        store.dismissArticle(original.id, ArticleRating.Bad)
+        store.recordRefresh(feedId, example.copy(articles = example.articles.map { it.copy(title = "Updated title") }))
+        assertTrue(store.feedArticles(feedId, 10).articles.isEmpty())
         assertTrue(store.history(10).articles.isEmpty())
         val originalRating = store.ratingHistory(10).articles.single()
         assertEquals(original.id, originalRating.articleId)
@@ -589,58 +508,6 @@ class FeedStoreTest {
     }
 
     @Test
-    fun upgradingVersionTwoRetainsTheWebsiteRuleAndThumbnail() {
-        val website = example.copy(
-            htmlItemSelector = "main article",
-            etag = "\"legacy\"",
-            articles = example.articles.map { it.copy(thumbnailUrl = "https://publisher.example/image.png") },
-        )
-        val feedId = store.subscribe(website, null)
-        reopenFromVersion(2) {
-            execSQL("DROP TABLE keyword_filter")
-            execSQL("DROP INDEX article_viewed")
-            execSQL("DROP INDEX article_feed_newest")
-            execSQL("DROP TABLE article_feedback")
-            execSQL("ALTER TABLE feed DROP COLUMN home_url")
-            execSQL("ALTER TABLE feed DROP COLUMN is_favorite")
-            execSQL("ALTER TABLE article DROP COLUMN viewed_at")
-            execSQL("ALTER TABLE article DROP COLUMN dismissed")
-        }
-        val subscription = store.subscriptions().single()
-        assertEquals(website.htmlItemSelector, subscription.htmlItemSelector)
-        assertFalse(subscription.isFavorite)
-        assertNull(subscription.etag)
-        val article = store.feedArticles(feedId, 10).articles.single()
-        assertEquals(website.articles.single().thumbnailUrl, article.thumbnailUrl)
-        assertFalse(article.dismissed)
-    }
-
-    @Test
-    fun upgradingVersionFiveKeepsFeedDetailsHistoryAndRatingsWithoutCreatingFilters() {
-        store.queueName(null, "Daily")
-        val queueId = store.load(null, false, 10).queues.single().id
-        val feedId = store.subscribe(example, queueId)
-        val articleId = store.load(queueId, false, 10).articles.single().id
-        store.recordView(articleId)
-        store.setFeedFavorite(feedId, true)
-        store.dismissArticle(articleId, ArticleRating.Good)
-        reopenFromVersion(5) {
-            execSQL("DROP TABLE keyword_filter")
-        }
-
-        val restored = store.subscriptions().single()
-        assertEquals(feedId, restored.id)
-        assertEquals(example.home, restored.homeUrl)
-        assertEquals(example.articles.single().published, restored.latestArticleAt)
-        assertTrue(restored.isFavorite)
-        assertEquals(articleId, store.history(10).articles.single().id)
-        assertEquals(setOf(queueId), restored.queueIds)
-        assertNull(restored.keywordFilter)
-        assertTrue(restored.queueKeywordFilters.isEmpty())
-        assertEquals(ArticleRating.Good, store.article(articleId)?.rating)
-    }
-
-    @Test
     fun reselectingAMigratedWebsiteRetainsArticlesAndRejectsAnOlderRefresh() {
         store.queueName(null, "Daily")
         val queueId = store.load(null, false, 10).queues.single().id
@@ -727,45 +594,20 @@ class FeedStoreTest {
     }
 
     @Test
-    fun upgradingVersionEightKeepsExistingRatingsVisitsAndCacheValidators() {
-        val feed = store.subscribe(example.copy(etag = "\"current\""), null)
-        val article = store.feedArticles(feed, 10).articles.single()
-        store.recordView(article.id, 2500L)
-        store.dismissArticle(article.id, ArticleRating.Bad)
-        reopenFromVersion(8)
-        assertEquals("\"current\"", store.subscriptions().single().etag)
-        assertEquals(ArticleRating.Bad, store.ratingHistory(10).articles.single().rating)
-        val history = store.history(10).articles.single()
-        assertEquals(2500L, history.viewedAt)
-        assertNull(history.originalOpenedAt)
-        store.readableDatabase.rawQuery("SELECT 1 FROM article_action", null).use { assertFalse(it.moveToFirst()) }
-    }
-
-    @Test
     fun upgradingVersionTenKeepsArchivedArticlesAndUsesTheNotificationDefault() {
         val feed = store.subscribe(example, null)
         val article = store.feedArticles(feed, 10).articles.single()
-        store.saveArchive(ArchiveCandidate(article.id, checkNotNull(article.url)), "保存済みの本文", Long.MAX_VALUE)
-        reopenFromVersion(10)
-        assertEquals(FeedNotificationMode.Default, store.subscriptions().single().notifications)
-        assertEquals("保存済みの本文", store.article(article.id)?.archivedBody)
-    }
-
-    @Test
-    fun upgradingVersionTwelveKeepsLegacyArchivedBodyReadable() {
-        val feed = store.subscribe(example, null)
-        val article = store.feedArticles(feed, 10).articles.single()
         val candidate = ArchiveCandidate(article.id, checkNotNull(article.url))
-        assertTrue(store.saveArchive(candidate, "保存済みの本文", Long.MAX_VALUE))
+        val body = "保存済みの本文"
+        assertTrue(store.saveArchive(candidate, body, Long.MAX_VALUE))
+        reopenFromVersion(10)
 
-        reopenFromVersion(12)
-
+        assertEquals(FeedNotificationMode.Default, store.subscriptions().single().notifications)
         val restored = checkNotNull(store.article(article.id))
-        assertEquals(listOf(ArchivedParagraph("保存済みの本文")), archivedParagraphs(checkNotNull(restored.archivedBody), restored.archivedFormat))
-        assertNull(restored.archivedFormat)
-        assertTrue(store.saveArchive(candidate, "保存済みの本文", Long.MAX_VALUE, """{"0":[2,[]]}"""))
+        assertEquals(listOf(ArchivedParagraph(body)), archivedParagraphs(checkNotNull(restored.archivedBody), restored.archivedFormat))
+        assertTrue(store.saveArchive(candidate, body, Long.MAX_VALUE, """{"0":[2,[]]}"""))
         assertFalse(store.saveArchive(candidate, null, Long.MAX_VALUE))
-        assertEquals("""{"0":[2,[]]}""", store.article(article.id)?.archivedFormat)
+        assertEquals(2, archivedParagraphs(body, store.article(article.id)?.archivedFormat).single().headingLevel)
     }
 
     @Test

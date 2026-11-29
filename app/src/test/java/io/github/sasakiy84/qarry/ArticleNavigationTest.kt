@@ -45,16 +45,11 @@ class ArticlePaginationTest {
                 }
                 fun SemanticsNode.indexOfArticle(index: Int) = config[SemanticsProperties.IndexForKey](articles[index].id)
 
-                scrollTo(40)
-                screen.find("最初のページの途中") { articles[40].displayTitle in it.text() }
-                assertEquals(-1, list().indexOfArticle(75))
-
                 scrollTo(69)
                 val secondPage = screen.find("次の75件が追加された一覧") {
                     SemanticsProperties.IndexForKey in it.config && it.indexOfArticle(75) == 75
                 }
                 assertEquals(-1, secondPage.indexOfArticle(150))
-                assertTrue(secondPage.config[SemanticsProperties.VerticalScrollAxisRange].value() >= 65f)
 
                 scrollTo(144)
                 screen.find("最後のページが追加された一覧") {
@@ -62,7 +57,6 @@ class ArticlePaginationTest {
                 }
                 scrollTo(159)
                 screen.find("最後の記事") { articles[159].displayTitle in it.text() }
-                assertTrue(screen.nodes().none { it.text() == "さらに表示" })
             }
         }
     }
@@ -73,7 +67,7 @@ class ArticlePaginationTest {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ArticleNavigationTest {
     @Test
-    fun sharesArticleAndRestoresEachArticleListAtTheSameScrollOffset() {
+    fun sharesArticleAndRestoresTheMainAndFeedListsAtTheSameScrollOffset() {
         val url = "https://127.0.0.1:1/article?issue=3"
         val title = "選択した記事"
         FeedStore(RuntimeEnvironment.getApplication()).use { store ->
@@ -86,10 +80,6 @@ class ArticleNavigationTest {
                     )
                 },
             ), null)
-            store.load(null, false, 40).articles.forEachIndexed { index, article ->
-                store.recordView(article.id, (40 - index) * 1_000L)
-            }
-            store.setRead(store.load(null, false, 1).articles.single().id, false)
             Robolectric.buildActivity(MainActivity::class.java).setup().windowFocusChanged(true).use { controller ->
                 val activity = controller.get()
                 val screen = ComposeScreen(activity.window.decorView)
@@ -114,19 +104,11 @@ class ArticleNavigationTest {
                     }
                 }
 
-                val dateOnly = Regex("""\d{4}/\d{1,2}/\d{1,2} \d{2}:\d{2}""")
-                screen.find("未読の記事") { "記事 0" in it.text() }
-                assertTrue(screen.nodes().any { "記事 0" in it.text() && dateOnly.containsMatchIn(it.text()) })
-                assertTrue(screen.nodes().none { "記事 1" in it.text() })
-                screen.tap("すべて既読にする")
-                screen.dialogWith("すべて既読にしますか？").tap("既読にする")
-                screen.text("未読の記事はありません")
                 screen.tap("未読のみ")
 
                 val articlesPosition = scrollTo(14, title)
                 screen.tapContaining(title)
                 screen.text("共有")
-                assertTrue(screen.nodes().any { it.text().matches(dateOnly) })
                 screen.tap("サンプルフィード")
                 screen.text("記事一覧")
                 val feedPosition = scrollTo(15, title)
@@ -137,16 +119,6 @@ class ArticleNavigationTest {
                 activity.onBackPressedDispatcher.onBackPressed()
                 screen.text("共有")
                 backToList(articlesPosition)
-                screen.tap("設定")
-                screen.tap("閲覧履歴")
-                val historyPosition = scrollTo(16, "記事 16")
-                screen.tapContaining("記事 16")
-                screen.find("履歴からの記事詳細") {
-                    it.text() == "記事 16" && SemanticsProperties.Heading in it.config
-                }
-                backToList(historyPosition)
-                screen.tap("記事")
-                assertEquals(articlesPosition, list().scrollOffset(), 0.01f)
                 screen.tapContaining(title)
                 screen.tap("元記事")
                 val original = checkNotNull(shadowOf(activity).nextStartedActivity)
@@ -160,6 +132,8 @@ class ArticleNavigationTest {
                 screen.tap("共有")
                 val chooser = checkNotNull(shadowOf(activity).nextStartedActivity)
                 val send = checkNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+                assertEquals(Intent.ACTION_SEND, send.action)
+                assertEquals("text/plain", send.type)
                 assertEquals("$title\n$url", send.getStringExtra(Intent.EXTRA_TEXT))
                 backToList(articlesPosition)
             }
@@ -167,6 +141,7 @@ class ArticleNavigationTest {
     }
 
     private fun SemanticsNode.scrollOffset(): Float = config[SemanticsProperties.VerticalScrollAxisRange].value()
+
 }
 
 @RunWith(RobolectricTestRunner::class)

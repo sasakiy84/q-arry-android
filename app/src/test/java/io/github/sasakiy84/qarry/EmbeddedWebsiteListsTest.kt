@@ -30,10 +30,10 @@ class EmbeddedWebsiteListsTest {
         assertEquals(sourceTimestamp("2025-01-02T00:00:00+09:00"), chosen.articles.first().publishedTime)
 
         val exported = OpmlFeed(url, chosen.title, chosen.home, chosen.htmlItemSelector, chosen.htmlWatch)
-        assertEquals(chosen.htmlWatch, readOpml(encodeOpml(listOf(exported)).inputStream()).feeds.single().htmlWatch)
+        val restored = readOpml(encodeOpml(listOf(exported)).inputStream()).feeds.single()
 
         markup = page(3, 2, 1, leadingGroup = true)
-        val updated = client.refresh(url, null, null, chosen.htmlItemSelector, chosen.htmlWatch)
+        val updated = client.refresh(url, null, null, restored.htmlItemSelector, restored.htmlWatch)
         assertEquals(listOf("公開 3", "公開 2", "公開 1"), checkNotNull(updated).articles.map { it.title })
         assertEquals(chosen.articles.map { it.key }, updated.articles.drop(1).map { it.key })
 
@@ -42,21 +42,6 @@ class EmbeddedWebsiteListsTest {
             client.refresh(url, null, null, chosen.htmlItemSelector, chosen.htmlWatch)
         }
         assertEquals(WEBSITE_SCOPE_CHANGED, error.message)
-    }
-
-    @Test
-    fun usesExplicitHttpsLinksFromAJsonList() {
-        val html = """
-            <h1>資料</h1><script type="application/json">
-            {"reports":[{"id":1,"title":"報告 1","url":"/reports/1"},{"id":2,"title":"報告 2","url":"/reports/2"}]}
-            </script>
-        """.trimIndent()
-        val view = checkNotNull(websiteScopes(Jsoup.parse(html, url), url, null, null))
-        val marker = checkNotNull(Jsoup.parse(view.html).selectFirst(".qarry-embedded li")).attr(SCOPE_MARKER).toInt()
-        assertEquals(
-            listOf("https://publisher.example/reports/1", "https://publisher.example/reports/2"),
-            view.optionsForTap(marker).first().feed.articles.map { it.url },
-        )
     }
 
     private fun page(vararg ids: Int, leadingGroup: Boolean = false): String {

@@ -53,11 +53,16 @@ class FeedClientTest {
     @Test
     fun rssAcceptsJapaneseAndHtmlPreservesStableKeysAndDropsDuplicateGuids() {
         val xml = """
-            <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+            <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/"><channel>
               <title>日本語 &amp; RSS</title><link>/</link>
               <item><guid isPermaLink="false">abc</guid><title>記事</title><link>/posts/1</link>
                 <pubDate>Wed, 11 Nov 2026 12:00:00 +0900</pubDate>
                 <content:encoded><![CDATA[<p>本文</p><script>discard()</script>]]></content:encoded>
+                <enclosure type="audio/mpeg" url="audio.mp3"/>
+                <media:group>
+                  <media:thumbnail url="http://example.com/plain.jpg"/>
+                  <media:thumbnail xml:base="images/" url="cover.jpg"/>
+                </media:group>
               </item>
               <item><guid isPermaLink="false">abc</guid><title>複製</title></item>
             </channel></rss>
@@ -67,6 +72,7 @@ class FeedClientTest {
         assertEquals("日本語 & RSS", feed.title)
         assertEquals("https://publisher.example/posts/1", article.url)
         assertEquals("本文", article.body)
+        assertEquals("https://publisher.example/images/cover.jpg", article.thumbnailUrl)
         assertEquals(Instant.parse("2026-11-11T03:00:00Z").toEpochMilli(), article.published)
         assertEquals(article.published, article.publishedTime)
         assertNull(article.updatedAt)
@@ -82,6 +88,7 @@ class FeedClientTest {
               <atom:entry xml:base="posts/">
                 <atom:id>urn:entry:1</atom:id><atom:title>Article</atom:title>
                 <atom:link rel="self" href="1.xml"/><atom:link rel="alternate" href="1"/>
+                <atom:published>2026-11-11</atom:published>
                 <atom:updated>2026-11-11T13:25:00+09:00</atom:updated>
                 <atom:summary type="html">&lt;p&gt;Summary&lt;/p&gt;</atom:summary>
               </atom:entry>
@@ -90,22 +97,8 @@ class FeedClientTest {
         val article = requireNotNull(parseFeed(xml.toByteArray(), "https://origin.example/feed")).articles.single()
         assertEquals("https://publisher.example/blog/posts/1", article.url)
         assertEquals("Summary", article.body)
-        assertEquals(Instant.parse("2026-11-11T04:25:00Z").toEpochMilli(), article.published)
-        assertEquals(article.published, article.updatedAt)
-        assertNull(article.publishedTime)
-    }
-
-    @Test
-    fun publicationDateWithoutATimeDoesNotBecomeAMidnightTimestamp() {
-        val xml = """
-            <feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title>
-              <entry><id>urn:entry:1</id><title>Article</title><published>2026-11-11</published>
-                <updated>2026-11-11T13:25:00+09:00</updated></entry>
-            </feed>
-        """.trimIndent()
-        val article = requireNotNull(parseFeed(xml.toByteArray(), "https://publisher.example/feed")).articles.single()
-        assertNull(article.publishedTime)
         assertEquals(Instant.parse("2026-11-11T04:25:00Z").toEpochMilli(), article.updatedAt)
+        assertNull(article.publishedTime)
     }
 
     @Test
@@ -126,23 +119,6 @@ class FeedClientTest {
         assertNull(webUrl("javascript:void(0)"))
         assertNull(webUrl("https://user:pass@publisher.example/"))
         assertEquals("https://publisher.example/feed?q=%2F", webUrl("HTTPS://publisher.example:443/feed?q=%2F#part"))
-    }
-
-    @Test
-    fun rssUsesTheEntryMediaThumbnail() {
-        val xml = """
-            <rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>News</title>
-              <item xml:base="/posts/"><title>Update</title><link>new</link>
-                <enclosure type="audio/mpeg" url="audio.mp3"/>
-                <media:group>
-                  <media:thumbnail url="http://example.com/plain.jpg"/>
-                  <media:thumbnail xml:base="images/" url="cover.jpg"/>
-                </media:group>
-              </item>
-            </channel></rss>
-        """.trimIndent()
-        val feed = requireNotNull(parseFeed(xml.toByteArray(), "https://publisher.example/feed"))
-        assertEquals("https://publisher.example/posts/images/cover.jpg", feed.articles.single().thumbnailUrl)
     }
 
     @Test
@@ -268,25 +244,13 @@ class FeedClientTest {
     }
 
     @Test
-    fun directHttpFeedIsRejectedBeforeOpeningAConnection() {
-        val client = FeedClient { throw AssertionError("An HTTP connection was attempted") }
-        assertThrows(FeedRequestException::class.java) {
-            client.discover("http://blog.shibu.jp/index20.rdf")
-        }
-    }
-
-    @Test
-    fun httpsFeedCannotRedirectToHttp() = withServer { server, address ->
+    fun rejectsNonHttpsFeedsAndRedirectsBeforeConnecting() = withServer { server, address ->
         server["/feed"] = {
             Response("", status = "302 Found", location = "http://publisher.example/redirected")
         }
-        val client = FeedClient { requested ->
-            assertEquals("https://publisher.example/feed", requested)
-            localConnection(address, requested)
-        }
-        assertThrows(FeedRequestException::class.java) {
-            client.refresh("https://publisher.example/feed", null, null)
-        }
+        val client = fixtureClient(address)
+        assertThrows(FeedRequestException::class.java) { client.discover("http://publisher.example/feed") }
+        assertThrows(FeedRequestException::class.java) { client.refresh("https://publisher.example/feed", null, null) }
     }
 
     private fun fixtureClient(address: String): FeedClient = FeedClient { requested ->

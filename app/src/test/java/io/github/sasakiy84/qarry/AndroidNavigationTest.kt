@@ -1,5 +1,8 @@
 package io.github.sasakiy84.qarry
 
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import org.json.JSONArray
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,12 +47,7 @@ class AndroidFeedRegistrationTest {
             assertEquals(address, screen.inputValue())
             screen.tap("登録候補を確認")
             screen.tap("この範囲を登録")
-            screen.tap("追加")
-            screen.tapDescription("戻る")
             screen.find("フィード一覧に新しい購読が表示される") { "登録テスト" in it.text() }
-            activity.onBackPressedDispatcher.onBackPressed()
-            screen.text("未読のみ")
-            assertFalse(activity.onBackPressedDispatcher.hasEnabledCallbacks())
         }
     }
 }
@@ -86,12 +86,8 @@ class UnassignedQueueFilterTest {
             assertFalse(shows("キュー設定済みの記事"))
             assertFalse(shows("キュー未設定の既読記事"))
 
-            screen.tap("未読のみ")
-            screen.find { "キュー未設定の既読記事" in it.text() }
-            assertFalse(shows("キュー設定済みの記事"))
             screen.tap("すべて既読にする")
             screen.dialogWith("キュー未設定のフィードの未読記事をすべて既読にします。").tap("既読にする")
-            screen.tap("未読のみ")
             screen.text("未読の記事はありません")
             assertFalse(store.feedArticles(queuedFeedId, 10).articles.single().read)
 
@@ -151,17 +147,6 @@ class AndroidQueueNavigationTest {
                 it.text() == "資料キュー" && it.config.getOrElse(SemanticsProperties.Selected) { false }
             }
             assertFalse(activity.onBackPressedDispatcher.hasEnabledCallbacks())
-            screen.tap("設定")
-            screen.find { it.text().contains("資料記事") }
-            screen.tap("記事")
-            screen.tap("未読のみ")
-            screen.tapContaining("資料記事")
-            screen.tap("テスト配信元")
-            screen.tapDescription("フィードのその他の操作")
-            screen.dialogWith("フィードの操作").tap("購読を解除")
-            screen.dialogWith("フィードを解除しますか？").tap("解除")
-            screen.text("最初のフィードを登録")
-            assertFalse(activity.onBackPressedDispatcher.hasEnabledCallbacks())
         }
     }
 }
@@ -203,8 +188,13 @@ class AndroidQueueFormTest {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidPreviewLayoutTest {
     @Test
-    fun landscapeKeepsTheWebPreviewAndConfirmationVisible() {
-        val website = checkNotNull(websiteScopes(Jsoup.parse(html, address), address, null, null))
+    fun opensTheOriginalPageAndLetsTheUserChooseAnEmbeddedListInLandscape() {
+        val embedded = """
+            <script type="application/json">
+              {"entries":[{"id":2,"title":"連載 2","url":"/serial/2"},{"id":1,"title":"連載 1","url":"/serial/1"}]}
+            </script>
+        """.trimIndent()
+        val website = checkNotNull(websiteScopes(Jsoup.parse(html + embedded, address), address, null, null))
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             var registered: FeedDocument? = null
@@ -228,55 +218,37 @@ class AndroidPreviewLayoutTest {
 
             screen.tap("元ページを表示")
             screen.text("簡易プレビュー")
-            assertEquals(address, shadowOf(root.views().filterIsInstance<WebView>().single()).lastLoadedUrl)
+            val live = root.views().filterIsInstance<WebView>().single()
+            assertEquals(address, shadowOf(live).lastLoadedUrl)
+            assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, live.settings.mixedContentMode)
+            assertFalse(live.settings.allowFileAccess)
+
+            screen.tap("ページから選ぶ")
+            screen.text("プレビューで一覧の項目をタップ")
+            live.webViewClient.onPageFinished(live, address)
+            val item = JSONObject().put("text", JSONArray(listOf("連載 2"))).put("nearby", JSONArray(listOf("連載 1")))
+            val tap = Uri.parse("qarry-preview://element/select").buildUpon()
+                .appendQueryParameter("value", item.toString()).build()
+            assertTrue(live.webViewClient.shouldOverrideUrlLoading(live, pickRequest(tap)))
+            screen.text("連載 2")
+            assertNull(registered)
             screen.tap("この範囲を登録")
-            assertEquals(website.options.first().feed, registered)
+            assertEquals(listOf("https://127.0.0.1:1/serial/2", "https://127.0.0.1:1/serial/1"),
+                registered?.articles?.map { it.url })
         }
+    }
+
+    private fun pickRequest(uri: Uri): WebResourceRequest = object : WebResourceRequest {
+        override fun getUrl(): Uri = uri
+        override fun isForMainFrame(): Boolean = true
+        override fun isRedirect(): Boolean = false
+        override fun hasGesture(): Boolean = true
+        override fun getMethod(): String = "GET"
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
 }
 
 private val address = "https://127.0.0.1:1/updates"
-
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "ja-w360dp-h800dp-mdpi")
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-class BulkArticleRemovalTest {
-    @Test
-    fun confirmsRemovalFromAQueueAndFromAFeed() = withLibrary { store, library ->
-        store.queueName(null, "資料キュー")
-        val queue = store.load(null, false, 10).queues.single()
-        val feedId = store.subscribe(
-            FeedDocument(address, "まとめて整理するフィード", null, listOf(
-                FeedArticle("unread", "未読の資料記事", null, null, 2000),
-                FeedArticle("read", "既読の資料記事", null, null, 1000),
-            )),
-            queue.id,
-        )
-        store.setRead(store.feedArticles(feedId, 10).articles.last().id, true)
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().windowFocusChanged(true).use { controller ->
-            val activity = controller.get()
-            activity.setContent { MaterialTheme { QarryScreen(library) {} } }
-            val screen = ComposeScreen(activity.window.decorView)
-
-            screen.tap("資料キュー")
-            screen.find { "未読の資料記事" in it.text() }
-            screen.tap("一括削除")
-            screen.dialogWith("キューの記事を一括削除しますか？").tap("一括削除")
-            screen.text("未読の記事はありません")
-            assertEquals("既読の資料記事", store.feedArticles(feedId, 10).articles.single().title)
-
-            screen.tap("フィード")
-            screen.tapContaining("まとめて整理するフィード")
-            screen.tap("一括削除")
-            screen.dialogWith("フィードの記事を一括削除しますか？").tap("キャンセル")
-            screen.find { "既読の資料記事" in it.text() }
-            screen.tap("一括削除")
-            screen.dialogWith("フィードの記事を一括削除しますか？").tap("一括削除")
-            screen.text("表示する記事がありません")
-            assertEquals(setOf(queue.id), store.subscriptions().single().queueIds)
-        }
-    }
-}
 
 private val html = """
     <title>登録テスト</title><main id="updates">

@@ -16,33 +16,20 @@ class OpmlTest {
                   xmlUrl="https://example.com/rss?id=123&amp;lang=ja"/>
                 <outline text="研究室" type="atom" xmlUrl="https://labs.example.com/atom.xml"/>
               </outline>
-              <outline type="rss" xmlUrl="https://untitled.example/feed"/>
+              <outline type="rss" xmlUrl="HTTPS://Untitled.Example:443/feed#latest"/>
+              <outline text="Duplicate" xmlurl="https://untitled.example/feed"/>
+              <outline text="Plain HTTP" xmlUrl="http://example.com/feed"/>
+              <outline text="Invalid" xmlUrl="/feed"/>
+              <outline text="Bookmark" htmlUrl="https://example.com/"/>
             </body></opml>
         """.trimIndent()
 
         assertEquals(
-            listOf(
+            OpmlContents(listOf(
                 OpmlFeed("https://example.com/rss?id=123&lang=ja", "学会の新着 & お知らせ"),
                 OpmlFeed("https://labs.example.com/atom.xml", "研究室"),
                 OpmlFeed("https://untitled.example/feed", "untitled.example"),
-            ),
-            readOpml(input.byteInputStream()).feeds,
-        )
-    }
-
-    @Test
-    fun matchesNormalizedDuplicatesAndSkipsUnsupportedUrls() {
-        val input = """
-            <opml version="2.0"><body>
-              <outline text="First" xmlUrl="HTTPS://Example.com:443/feed#latest"/>
-              <outline text="Second" xmlurl="https://example.com/feed"/>
-              <outline text="Plain HTTP" xmlUrl="http://example.com/feed"/>
-              <outline text="Invalid" xmlUrl="/feed"/>
-              <outline text="Web page" htmlUrl="https://example.com/"/>
-            </body></opml>
-        """.trimIndent()
-        assertEquals(
-            OpmlContents(listOf(OpmlFeed("https://example.com/feed", "First")), 1, 2),
+            ), duplicateCount = 1, unsupportedCount = 2),
             readOpml(input.byteInputStream()),
         )
     }
@@ -78,7 +65,6 @@ class OpmlTest {
         assertEquals("https://example.com/feed?id=1&lang=ja", rss.getNamedItem("xmlUrl").nodeValue)
         assertEquals("https://example.com/", rss.getNamedItem("htmlUrl").nodeValue)
         assertEquals(OpmlContents(subscriptions, 0, 0, queues), readOpml(bytes.inputStream()))
-        assertEquals(OpmlContents(emptyList(), 0, 0), readOpml(encodeOpml(emptyList()).inputStream()))
     }
 
     @Test

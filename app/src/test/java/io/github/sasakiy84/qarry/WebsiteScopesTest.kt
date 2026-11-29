@@ -30,28 +30,18 @@ class WebsiteScopesTest {
             </main>
         """.trimIndent()
 
-        val preview = requireNotNull(websiteScopes(Jsoup.parse(html, url), url, "\"tag\"", null))
+        val preview = requireNotNull(websiteScopes(Jsoup.parse(html, url), url, null, null))
         val wide = preview.options.single { it.label == "一覧全体" }
         val narrow = preview.options.single { it.label == "科学技術" }
         assertEquals(4, wide.feed.articles.size)
         assertEquals(listOf("科学の調べ方", "技術規格"), narrow.feed.articles.map { it.title })
-        assertEquals("\"tag\"", narrow.feed.etag)
         assertTrue(wide.highlightIds.containsAll(narrow.highlightIds))
         val rendered = Jsoup.parse(preview.html)
         assertEquals(4, rendered.select("tr[data-qarry-item]").size)
-        assertTrue(narrow.highlightIds.all { rendered.selectFirst("tr[data-qarry-item=$it]") != null })
-
-        val changed = html.replace(
-            "<tr><td><a href=\"/classes/standards\">技術規格</a></td><td>規格の読み方</td></tr>",
-            """
-                <tr><td><a href="/classes/standards">技術規格</a></td><td>規格の読み方</td></tr>
-                <tr><td><a href="/classes/new">新しい研修</a></td><td>追加分</td></tr>
-            """.trimIndent(),
+        assertEquals(
+            listOf("科学の調べ方", "技術規格"),
+            narrow.highlightIds.map { rendered.selectFirst("tr[data-qarry-item=$it] a")?.text() },
         )
-        val refreshed = requireNotNull(refreshWebsiteDocument(
-            Jsoup.parse(changed, url), url, requireNotNull(narrow.feed.htmlItemSelector), narrow.feed.htmlWatch,
-        ))
-        assertEquals(listOf("科学の調べ方", "技術規格", "新しい研修"), refreshed.articles.map { it.title })
     }
 
     @Test

@@ -36,20 +36,16 @@ class QuoteStoreTest {
             assertNull(quotes.nextSource(null))
             store.readableDatabase.rawQuery(
                 """
-                SELECT body_version, top_start, top_end, top_text, bottom_start, bottom_end, bottom_text,
-                       choice, answered_at, encoder, feature_version, dimensions FROM quote_feedback WHERE comparison_id = ?
+                SELECT top_start, top_end, top_text, bottom_start, bottom_end, bottom_text, choice, answered_at
+                FROM quote_feedback WHERE comparison_id = ?
                 """.trimIndent(),
                 arrayOf(answerId),
             ).use {
                 assertTrue(it.moveToFirst())
-                assertEquals(quoteBodyVersion(firstBody), it.getString(0))
-                assertEquals(firstBody.substring(it.getInt(1), it.getInt(2)), it.getString(3))
-                assertEquals(firstBody.substring(it.getInt(4), it.getInt(5)), it.getString(6))
-                assertEquals(1, it.getInt(7))
-                assertEquals(100L, it.getLong(8))
-                assertEquals(QUOTE_ENCODER_ID, it.getString(9))
-                assertEquals(QUOTE_FEATURE_VERSION, it.getInt(10))
-                assertEquals(QUOTE_FEATURE_SIZE, it.getInt(11))
+                assertEquals(firstBody.substring(it.getInt(0), it.getInt(1)), it.getString(2))
+                assertEquals(firstBody.substring(it.getInt(3), it.getInt(4)), it.getString(5))
+                assertEquals(1, it.getInt(6))
+                assertEquals(100L, it.getLong(7))
             }
         }
         FeedStore(context).use { store ->

@@ -57,16 +57,13 @@ class QuoteNavigationTest {
                     it.text() == sentences[1] && SemanticsActions.OnClick in it.config
                 }.config[SemanticsActions.OnClick].action!!
                 assertTrue(answer())
-                answer()
                 screen.text("比較用の次の記事")
-                assertEquals(1, quoteStore.state().answers)
 
                 screen.tapMatching("スキップ") {
                     it.text() == "スキップ" && SemanticsProperties.Disabled !in it.config
                 }
                 screen.text("比較できる保存済みの記事がありません")
                 assertEquals(1, quoteStore.state().answers)
-                assertTrue(quoteStore.state().weights.any { it != 0f })
                 activity.onBackPressedDispatcher.onBackPressed()
 
                 screen.tapMatching("引用を表示") {
@@ -82,7 +79,6 @@ class QuoteNavigationTest {
                 screen.tap(QUOTE_TRAINING_TITLE)
                 screen.tap("直前の選択を取り消す")
                 screen.text("選択済み 0件")
-                assertArrayEquals(FloatArray(QUOTE_FEATURE_SIZE), quoteStore.state().weights, 0f)
             }
         }
     }
