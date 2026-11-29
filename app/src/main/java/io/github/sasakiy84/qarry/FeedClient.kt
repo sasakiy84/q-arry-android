@@ -132,8 +132,13 @@ class FeedClient(
         val response = if (needsVerification) fetch(url) else fetch(url, etag, modified)
         if (response.notModified) return null
         if (htmlItemSelector != null) {
-            return refreshWebsiteDocument(response.parseHtml(), response.url, htmlItemSelector, htmlWatch, previousKeys)
-                ?.copy(etag = response.etag, modified = response.modified, observedAt = System.currentTimeMillis())
+            val page = response.parseHtml()
+            val refreshed = if (htmlItemSelector == EMBEDDED_SELECTOR) {
+                htmlWatch?.let { refreshEmbeddedWebsite(page, response.url, it) }
+            } else {
+                refreshWebsiteDocument(page, response.url, htmlItemSelector, htmlWatch, previousKeys)
+            }
+            return refreshed?.copy(etag = response.etag, modified = response.modified, observedAt = System.currentTimeMillis())
                 ?: throw FeedRequestException(WEBSITE_SCOPE_CHANGED)
         }
         return parse(response) ?: throw FeedRequestException("RSS・Atomとして読み込めませんでした。")

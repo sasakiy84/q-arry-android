@@ -81,5 +81,11 @@ class WebsiteScopesTest {
         val rendered = Jsoup.parse(preview.html)
         assertTrue(rendered.select("script, iframe, [onclick], a[href], [data-qarry-item=999]").isEmpty())
         assertEquals(4, rendered.select("article[data-qarry-item]").size)
+        val tappedId = checkNotNull(rendered.selectFirst("a:containsOwn(Event 2)")).attr(SCOPE_MARKER).toInt()
+        val selected = preview.optionsForTap(tappedId).single()
+        assertEquals(listOf("Event 1", "Event 2"), selected.feed.articles.map { it.title })
+        assertEquals(preview.options[1].highlightIds, selected.highlightIds)
+        val live = WebsiteElement("https://example.com/events/2", listOf("Event 2"), emptyList())
+        assertEquals(listOf(selected), preview.optionsForElement(live))
     }
 }

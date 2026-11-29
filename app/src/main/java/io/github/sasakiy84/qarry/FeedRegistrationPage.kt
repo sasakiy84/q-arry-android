@@ -81,7 +81,7 @@ fun AddFeedPage(
         WebsiteScopePage(
             website = website,
             busy = busy,
-            alreadySubscribed = website.options.first().feed.url in subscribedUrls,
+            alreadySubscribed = website.url in subscribedUrls,
             error = error,
             onChangeUrl = { searchedUrl = null; found = FeedDiscovery(); error = null },
             onRegister = ::save,

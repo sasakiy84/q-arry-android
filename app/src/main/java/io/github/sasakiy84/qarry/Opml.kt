@@ -57,7 +57,9 @@ internal fun readOpml(input: InputStream): OpmlContents {
         val url = httpsUrl(outline.attr(if (website) "url" else "xmlUrl"))
         val selector = if (website) outline.attr("${extension}selector").trim().takeIf(::isWebsiteSelector) else null
         val watch = if (website && outline.hasAttr("${extension}watch")) outline.attr("${extension}watch") else null
-        if (url == null || (website && selector == null) || (watch != null && decodeWebsiteWatch(watch) == null)) {
+        val validWatch = if (selector == EMBEDDED_SELECTOR) watch?.let(::decodeEmbeddedWatch) != null
+            else watch == null || decodeWebsiteWatch(watch) != null
+        if (url == null || (website && selector == null) || !validWatch) {
             unsupported++
             continue
         }

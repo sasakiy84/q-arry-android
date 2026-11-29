@@ -26,7 +26,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun EditWebsiteScopePage(
@@ -97,30 +99,103 @@ internal fun WebsiteScopePage(
     modifier: Modifier = Modifier,
     backLabel: String = "URLを変更",
 ) {
-    var selection by rememberSaveable(website.options.first().feed.url) { mutableStateOf<String?>(null) }
-    val matchingIndex = website.options.indexOfFirst { it.selectionKey == selection }
+    var selection by rememberSaveable(website.url) { mutableStateOf<String?>(null) }
+    var picking by remember(website) { mutableStateOf(website.options.isEmpty()) }
+    var tapped by remember(website) { mutableStateOf<WebsiteTap?>(null) }
+    var pickedOptions by remember(website) { mutableStateOf<List<WebsiteScope>?>(null) }
+    var simplified by remember(website) { mutableStateOf(false) }
+    var selecting by remember(website) { mutableStateOf(true) }
+    val options = if (picking) pickedOptions.orEmpty() else website.options
+    val matchingIndex = options.indexOfFirst { it.selectionKey == selection }
     val missingSelection = selection != null && matchingIndex < 0
     val selectedIndex = matchingIndex.coerceAtLeast(0)
-    val selected = website.options[selectedIndex]
-    val watch = remember(selected.feed.htmlWatch) { selected.feed.htmlWatch?.let(::decodeWebsiteWatch) }
+    val selected = options.getOrNull(selectedIndex)
+    val encodedWatch = selected?.feed?.htmlWatch
+    val watch = remember(encodedWatch) { encodedWatch?.let(::decodeWebsiteWatch) }
+    val dataPath = remember(encodedWatch) { encodedWatch?.let(::decodeEmbeddedWatch)?.optString("path") }
     val largeText = LocalDensity.current.fontScale >= 1.5f
     val optionsState = rememberLazyListState()
-    val articlesState = key(selected.selectionKey) { rememberLazyListState() }
-    BackHandler { if (!busy) onChangeUrl() }
+    val articlesState = key(selected?.selectionKey) { rememberLazyListState() }
+    fun setPicking(enabled: Boolean) {
+        picking = enabled
+        simplified = false
+        selecting = true
+        selection = null
+        tapped = null
+        pickedOptions = null
+    }
+    fun reportTap(target: WebsiteTap) {
+        if (target == tapped) return
+        selection = null
+        pickedOptions = null
+        tapped = target
+    }
+    LaunchedEffect(website, tapped) {
+        val target = tapped ?: return@LaunchedEffect
+        pickedOptions = withContext(Dispatchers.Default) {
+            when (target) {
+                is WebsiteTap.Simplified -> website.optionsForTap(target.id)
+                is WebsiteTap.Live -> website.optionsForElement(target.element)
+            }
+        }
+    }
+    BackHandler {
+        if (!busy) {
+            if (picking && website.options.isNotEmpty()) setPicking(false) else onChangeUrl()
+        }
+    }
+    val preview: @Composable (Modifier) -> Unit = { panel ->
+        key(website, picking && !simplified) {
+            if (picking && !simplified) {
+                LiveWebsitePreview(
+                    website.url, selecting && !busy, selected?.feed?.articles.orEmpty(), panel,
+                ) { reportTap(WebsiteTap.Live(it)) }
+            } else {
+                WebsitePreview(website.html, selected?.highlightIds.orEmpty(), picking && !busy, panel) {
+                    reportTap(WebsiteTap.Simplified(it))
+                }
+            }
+        }
+    }
     val controls: @Composable (Modifier) -> Unit = { panel ->
         Column(panel) {
-            Text(
-                "登録する範囲",
-                Modifier.padding(start = 20.dp, top = 12.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("登録する範囲", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                if (!picking || website.options.isNotEmpty()) {
+                    TextButton(onClick = { setPicking(!picking) }, enabled = !busy) {
+                        Text(if (picking) "自動候補に戻る" else "ページから選ぶ")
+                    }
+                }
+            }
+            if (picking) {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!simplified) {
+                        TextButton(onClick = { selecting = !selecting }, enabled = !busy) {
+                            Text(if (selecting) "ページを操作" else "項目を選ぶ")
+                        }
+                    }
+                    TextButton(onClick = {
+                        simplified = !simplified
+                        selecting = true
+                        selection = null
+                        pickedOptions = null
+                        tapped = null
+                    }, enabled = !busy) {
+                        Text(if (simplified) "元ページを表示" else "簡易プレビュー")
+                    }
+                }
+            }
             LazyRow(
                 state = optionsState,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(website.options.indices.toList()) { index ->
-                    val option = website.options[index]
+                items(options.indices.toList()) { index ->
+                    val option = options[index]
                     FilterChip(
                         selected = !missingSelection && index == selectedIndex,
                         onClick = { selection = option.selectionKey },
@@ -140,14 +215,27 @@ internal fun WebsiteScopePage(
             }
             key(selectedIndex) {
                 LazyColumn(Modifier.weight(1f), state = articlesState, contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    selected.feed.htmlItemSelector?.let { selector ->
+                    if (selected == null) item {
+                        Text(
+                            when {
+                                !selecting && !simplified -> "項目を選ぶには選択モードに切り替えてください"
+                                tapped == null -> "プレビューで一覧の項目をタップ"
+                                pickedOptions == null -> "候補を探しています"
+                                else -> "一覧を見つけられませんでした。別の項目をタップしてください。"
+                            },
+                            Modifier.padding(vertical = 12.dp).announceStatus(),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    selected?.feed?.htmlItemSelector?.let { selector ->
                         item {
                             Column(
                                 Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    "クエリパス（CSSセレクター）", Modifier.semantics { heading() },
+                                    if (dataPath == null) "クエリパス（CSSセレクター）" else "クエリパス（ページ内データ）",
+                                    Modifier.semantics { heading() },
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                                 if (watch?.table != null) watch.heading?.let { heading ->
@@ -155,17 +243,20 @@ internal fun WebsiteScopePage(
                                 }
                                 SelectionContainer {
                                     Text(
-                                        selector,
+                                        dataPath ?: selector,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                if (dataPath != null && selected.feed.articles.all { it.url == website.url }) {
+                                    Text("項目を開くと監視ページに移動します", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                             HorizontalDivider()
                         }
                     }
-                    items(selected.feed.articles, key = { it.key }) { article ->
+                    items(selected?.feed?.articles.orEmpty(), key = { it.key }) { article ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                             Text(
                                 article.title ?: article.url.orEmpty(),
@@ -173,7 +264,7 @@ internal fun WebsiteScopePage(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            articleTimestampLabel(article.updatedAt, article.publishedTime, discoveredAt = selected.feed.observedAt)
+                            articleTimestampLabel(article.updatedAt, article.publishedTime, discoveredAt = selected?.feed?.observedAt)
                                 ?.let { date -> Text(date, style = MaterialTheme.typography.labelSmall) }
                             article.body?.let { description ->
                                 Text(
@@ -198,8 +289,8 @@ internal fun WebsiteScopePage(
             ) {
                 TextButton(onChangeUrl, enabled = !busy) { Text(backLabel) }
                 Button(
-                    onClick = { onRegister(selected.feed) },
-                    enabled = !busy && !missingSelection,
+                    onClick = { selected?.let { onRegister(it.feed) } },
+                    enabled = selected != null && !busy && !missingSelection,
                 ) {
                     Text(if (alreadySubscribed) "更新範囲を変更" else "この範囲を登録")
                 }
@@ -209,7 +300,7 @@ internal fun WebsiteScopePage(
     BoxWithConstraints(modifier) {
         if (maxHeight < 440.dp && maxWidth >= 560.dp) {
             Row(Modifier.fillMaxSize()) {
-                WebsitePreview(website.html, selected.highlightIds, Modifier.weight(1f).fillMaxHeight())
+                preview(Modifier.weight(1f).fillMaxHeight())
                 VerticalDivider()
                 controls(Modifier.weight(1f).fillMaxHeight())
             }
@@ -220,7 +311,7 @@ internal fun WebsiteScopePage(
                 else -> 1f
             }
             Column(Modifier.fillMaxSize()) {
-                WebsitePreview(website.html, selected.highlightIds, Modifier.fillMaxWidth().weight(previewWeight))
+                preview(Modifier.fillMaxWidth().weight(previewWeight))
                 HorizontalDivider()
                 controls(Modifier.fillMaxWidth().weight(1f))
             }
@@ -230,10 +321,19 @@ internal fun WebsiteScopePage(
 
 private val WebsiteScope.selectionKey: String get() = "$label\u0000${feed.htmlItemSelector}"
 
+private sealed interface WebsiteTap {
+    data class Simplified(val id: Int) : WebsiteTap
+    data class Live(val element: WebsiteElement) : WebsiteTap
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebsitePreview(html: String, highlightIds: List<Int>, modifier: Modifier) {
+private fun WebsitePreview(
+    html: String, highlightIds: List<Int>, picking: Boolean, modifier: Modifier, onTap: (Int) -> Unit,
+) {
     var ready by remember(html) { mutableStateOf(false) }
+    val allowPicking by rememberUpdatedState(picking)
+    val reportTap by rememberUpdatedState(onTap)
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -249,7 +349,13 @@ private fun WebsitePreview(html: String, highlightIds: List<Int>, modifier: Modi
                     allowContentAccess = false
                 }
                 webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val uri = request.url
+                        if (allowPicking && request.isForMainFrame && uri.scheme == "qarry-preview" && uri.host == "item") {
+                            uri.pathSegments.singleOrNull()?.toIntOrNull()?.let(reportTap)
+                        }
+                        return true
+                    }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         ready = true
@@ -258,19 +364,46 @@ private fun WebsitePreview(html: String, highlightIds: List<Int>, modifier: Modi
                 loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
             }
         },
-        modifier = modifier.semantics { hideFromAccessibility() },
+        modifier = modifier.then(if (picking) Modifier else Modifier.semantics { hideFromAccessibility() }),
         onRelease = { it.destroy() },
         update = { view ->
-            if (ready && view.tag != highlightIds) {
-                view.tag = highlightIds
+            view.importantForAccessibility = if (picking) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            view.isFocusable = picking
+            val previewState = picking to highlightIds
+            if (ready && view.tag != previewState) {
+                view.tag = previewState
                 view.evaluateJavascript(
                     """
                     (() => {
                       const ids = new Set(${highlightIds.joinToString(prefix = "[", postfix = "]")});
+                      const entering = $picking && !document.body.classList.contains('qarry-picking');
+                      document.body.classList.toggle('qarry-picking', $picking);
                       document.querySelectorAll('[$SCOPE_MARKER]').forEach(item => {
                         item.classList.toggle('qarry-selected', ids.has(Number(item.getAttribute('$SCOPE_MARKER'))));
                       });
+                      const pick = (event) => {
+                        if (!$picking) return;
+                        const item = event.target.closest('[$SCOPE_MARKER]');
+                        if (!item) return;
+                        event.preventDefault();
+                        window.location.href = 'qarry-preview://item/' + item.getAttribute('$SCOPE_MARKER');
+                      };
+                      document.onclick = pick;
+                      document.onkeydown = event => {
+                        if (event.key === 'Enter' || event.key === ' ') pick(event);
+                      };
+                      document.querySelectorAll('a[$SCOPE_MARKER], tr[$SCOPE_MARKER]').forEach(item => {
+                        if ($picking) {
+                          item.tabIndex = 0;
+                          if (item.tagName === 'A') item.setAttribute('role', 'button');
+                        } else {
+                          item.removeAttribute('tabindex');
+                          item.removeAttribute('role');
+                        }
+                      });
                       document.querySelector('.qarry-selected')?.scrollIntoView({block: 'start'});
+                      if (entering && ids.size === 0) document.querySelector('.qarry-embedded')?.scrollIntoView();
                     })();
                     """.trimIndent(),
                     null,

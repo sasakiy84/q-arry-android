@@ -94,6 +94,28 @@ private fun inferItemSelector(document: Document, pageUrl: String): String? {
 internal fun suggestedItemSelectors(document: Document, pageUrl: String): List<String> =
     rankedLists(document, pageUrl).distinctBy { it.urls }.take(16).map { preferredSelector(document, it) }
 
+internal fun tappedItemSelectors(document: Document, pageUrl: String, tapped: Element): List<String> {
+    if (tapped.closest(IGNORE) != null) return emptyList()
+    val tappedUrl = tapped.closest("a[href]")?.absUrl("href")?.let(::webUrl)
+    val candidates = linkedSetOf<String>()
+    for (card in (sequenceOf(tapped) + tapped.parents().asSequence()).take(8)) {
+        val parent = card.parent() ?: break
+        if (parent.normalName() in setOf("body", "html", "#root")) break
+        val tag = card.normalName()
+        if (!selectorToken.matches(tag)) continue
+        for (itemSelector in card.classNames().filter(selectorToken::matches).take(5).map { "$tag.$it" } + tag) {
+            val siblings = parent.children().filter { it.`is`(itemSelector) }
+            if (siblings.size < 2) continue
+            val candidate = ListCandidate(parent, listOf(itemSelector), 0, emptySet())
+            val selector = preferredSelector(document, candidate)
+            if (matchedHtmlArticles(document.select(selector), pageUrl).any {
+                    it.first === card && (tappedUrl == null || it.second.url == tappedUrl)
+                }) candidates += selector
+        }
+    }
+    return candidates.toList()
+}
+
 private fun rankedLists(document: Document, pageUrl: String): List<ListCandidate> {
     val candidates = mutableListOf<ListCandidate>()
     val cachedCards = mutableMapOf<Element, FeedArticle?>()
